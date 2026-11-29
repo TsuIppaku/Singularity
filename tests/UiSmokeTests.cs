@@ -84,8 +84,9 @@ namespace Orbit
                 Check(checklist.IsChecklist && checklist.Name.StartsWith(now.ToLocalTime().ToString("yyyy-MM-dd")) && checklist.Name.EndsWith("任务 1"), "Blank fields create a dated, numbered check-only task");
                 var completeControl = ById<Button>(app.Panel, "task-" + checklist.Id + "-complete");
                 Check(completeControl != null && ById<Button>(app.Panel, "task-" + checklist.Id + "-play") == null && ById<Button>(app.Panel, "task-" + checklist.Id + "-delete") == null, "Untimed pending task exposes completion without play or permanent-delete buttons");
-                Click(completeControl);
-                Check(checklist.Status == OrbitTaskStatus.Completed && app.Engine.AlertTask == null && app.ChimeRequests == 0, "Completing an untimed task moves it to history without a sound");
+                CheckCompletionAffordance(app, checklist, output);
+                CompleteTaskFromRow(app, checklist, output);
+                Check(checklist.Status == OrbitTaskStatus.Completed && app.Engine.AlertTask == null && app.ChimeRequests == 0 && app.CompletionCueRequests == 1, "Completing an untimed task requests one short cue without a recurring deadline alarm");
                 Click(app.Panel.Find<Button>("CompletedToggle"));
                 var checklistDelete = ById<Button>(app.Panel, "task-" + checklist.Id + "-delete");
                 var checklistRestore = ById<Button>(app.Panel, "task-" + checklist.Id + "-restore");
@@ -112,10 +113,17 @@ namespace Orbit
                 var editName = ById<TextBox>(app.Panel, "task-" + timed.Id + "-edit-name");
                 var editDuration = ById<TextBox>(app.Panel, "task-" + timed.Id + "-edit-duration");
                 Check(editName != null && editDuration != null && editName.Visibility == Visibility.Visible, "Edit action changes the row into compact in-place inputs");
+                var saveEdit = ById<Button>(app.Panel, "task-" + timed.Id + "-save");
+                var cancelEdit = ById<Button>(app.Panel, "task-" + timed.Id + "-cancel");
+                Check(saveEdit != null && cancelEdit != null && saveEdit.IsVisible && cancelEdit.IsVisible && FindText(saveEdit, "保存") && FindText(cancelEdit, "取消"), "Editing exposes clearly labelled Save and Cancel buttons");
+                Check(!editControl.IsVisible && !restartControl.IsVisible && !timedCompleteControl.IsVisible && !ById<Button>(app.Panel, "task-" + timed.Id + "-play").IsVisible, "Editing hides edit, restart, completion and play so only Save and Cancel remain");
+                Check(ButtonLabelFits(saveEdit) && ButtonLabelFits(cancelEdit), "Both Chinese edit-action labels fit their visible buttons without clipping");
+                CaptureGroup(app, Path.Combine(output, "03-task-edit-actions.png"));
                 editName.Text = "整理奇点的计划 · 修订"; editDuration.Text = "25m";
-                Click(editControl);
+                Click(saveEdit);
                 Check(timed.Name == "整理奇点的计划 · 修订" && timed.Status == OrbitTaskStatus.Running, "Saving an edit keeps the timer active and updates its task name");
-                Click(restartControl);
+                CheckEditCancellation(app, timed);
+                Click(ById<Button>(app.Panel, "task-" + timed.Id + "-restart"));
                 Check(timed.Status == OrbitTaskStatus.Running && Math.Abs(timed.RemainingSeconds - timed.DurationSeconds) < .01, "Restart action restores a running timer without opening another panel");
                 DateTimeOffset? deadline = timed.DueAtUtc;
                 now = now.AddSeconds(123); app.Pulse();
@@ -203,6 +211,7 @@ namespace Orbit
             var panelBounds = Placement.Rectangle(app.Panel);
             var barBounds = Placement.Rectangle(app.Launcher);
             int chimes = app.ChimeRequests;
+            int completionCues = app.CompletionCueRequests;
             Check(app.Engine.AlertTask == null && !app.Alerting, "Task-action checks begin with previous reminders acknowledged");
 
             OrbitTask checklist = null, pendingTimer = null, runningTimer = null, pausedTimer = null, removePending = null;
@@ -214,20 +223,20 @@ namespace Orbit
                 pausedTimer = app.Engine.AddTask("完成测试 · 已暂停", 420, false, now);
                 removePending = app.Engine.AddTask("右键直接删除", 0, false, now);
             });
-            Click(ById<Button>(app.Panel, "task-" + checklist.Id + "-complete"));
-            Click(ById<Button>(app.Panel, "task-" + pendingTimer.Id + "-complete"));
+            CompleteTaskFromRow(app, checklist, output);
+            CompleteTaskFromRow(app, pendingTimer, output);
             Check(checklist.Status == OrbitTaskStatus.Completed && pendingTimer.Status == OrbitTaskStatus.Completed && pendingTimer.DurationSeconds == 300 && pendingTimer.Name == "完成测试 · 尚未启动", "Checklist and unstarted timer completion preserves task identity, name and original duration");
 
             Click(ById<Button>(app.Panel, "task-" + runningTimer.Id + "-play"));
             Check(runningTimer.Status == OrbitTaskStatus.Running, "Manual-completion fixture starts a real running task");
-            Click(ById<Button>(app.Panel, "task-" + runningTimer.Id + "-complete"));
+            CompleteTaskFromRow(app, runningTimer, output);
             Check(runningTimer.Status == OrbitTaskStatus.Completed && runningTimer.DueAtUtc == null && app.Engine.ActiveTask == null, "Completing a running task stops its countdown and clears the active task");
             Click(ById<Button>(app.Panel, "task-" + pausedTimer.Id + "-play"));
             Click(ById<Button>(app.Panel, "task-" + pausedTimer.Id + "-play"));
             Check(pausedTimer.Status == OrbitTaskStatus.Paused, "Manual-completion fixture pauses its timer through the row control");
-            Click(ById<Button>(app.Panel, "task-" + pausedTimer.Id + "-complete"));
+            CompleteTaskFromRow(app, pausedTimer, output);
             app.Pulse(); Pump();
-            Check(pausedTimer.Status == OrbitTaskStatus.Completed && app.Engine.ActiveTask == null && app.Engine.AlertTask == null && !app.Alerting && !app.Reminder.IsVisible && app.ChimeRequests == chimes, "Manual completion of pending, running and paused tasks never creates a reminder or chime");
+            Check(pausedTimer.Status == OrbitTaskStatus.Completed && app.Engine.ActiveTask == null && app.Engine.AlertTask == null && !app.Alerting && !app.Reminder.IsVisible && app.ChimeRequests == chimes && app.CompletionCueRequests == completionCues + 4, "Four manual completions request exactly four short cues and never start the recurring reminder");
 
             if (app.Panel.Find<StackPanel>("CompletedList").Visibility != Visibility.Visible)
                 Click(app.Panel.Find<Button>("CompletedToggle"));
@@ -276,10 +285,114 @@ namespace Orbit
             Click(app.Panel.Find<Button>("ClearCompletedYes")); Pump();
             Check(prompt.Visibility != Visibility.Visible && !app.Engine.State.Tasks.Any(task => task.Status == OrbitTaskStatus.Completed) && app.Engine.State.Tasks.SequenceEqual(unfinished.Select(item => item.Task)), "Confirming bulk clear removes only completed tasks and preserves unfinished task order");
             Check(unfinished.All(item => item.Task.Name == item.Name && item.Task.DurationSeconds == item.DurationSeconds && item.Task.RemainingSeconds == item.RemainingSeconds && item.Task.DueAtUtc == item.DueAtUtc && item.Task.Status == item.Status) && app.Engine.ActiveTask == keepRunning, "Bulk clear preserves pending and paused values plus the running timer's deadline and active state");
-            Check(app.ChimeRequests == chimes && app.Engine.AlertTask == null && !app.Alerting && Placement.Rectangle(app.Panel) == panelBounds && Placement.Rectangle(app.Launcher) == barBounds, "Completion and removal remain silent and keep the fixed panel and toolbar in place");
+            Check(app.ChimeRequests == chimes && app.CompletionCueRequests == completionCues + 4 && app.Engine.AlertTask == null && !app.Alerting && Placement.Rectangle(app.Panel) == panelBounds && Placement.Rectangle(app.Launcher) == barBounds, "Restoring, deleting and bulk clearing add no completion cue or recurring alarm and keep both windows fixed");
             var saved = new StateStore(Path.Combine(output, "state")).Load();
             Check(saved.Tasks.Select(task => task.Id).SequenceEqual(unfinished.Select(item => item.Task.Id)) && saved.ActiveTaskId == keepRunning.Id, "Confirmed bulk removal persists while retaining the active unfinished task");
             Check(saved.LastToolMode == "timer" && saved.LastToolMode == app.Engine.State.LastToolMode, "Saving task state also preserves the last selected tool");
+        }
+
+        private static void CheckCompletionAffordance(AppController app, OrbitTask task, string output)
+        {
+            string prefix = "task-" + task.Id;
+            var button = ById<Button>(app.Panel, prefix + "-complete");
+            var outline = ById<System.Windows.Shapes.Ellipse>(app.Panel, prefix + "-complete-outline");
+            var check = ById<System.Windows.Shapes.Path>(app.Panel, prefix + "-complete-check");
+            Check(button != null && outline != null && check != null && Object.Equals(button.ToolTip, "标记完成 · 移到已完成"), "Completion uses a separate circle and check with the explicit move-to-completed tooltip");
+            Keyboard.ClearFocus();
+            button.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, Environment.TickCount) { RoutedEvent = UIElement.MouseLeaveEvent });
+            var stroke = outline.Stroke as SolidColorBrush;
+            var fill = outline.Fill as SolidColorBrush;
+            Check(stroke != null && stroke.Color == Color.FromRgb(188, 167, 213) && (outline.Fill == null || (fill != null && fill.Color.A == 0)) && check.Opacity < .01,
+                "The idle completion action is an empty pale-lavender circle rather than a permanently checked icon");
+            button.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, Environment.TickCount) { RoutedEvent = UIElement.MouseEnterEvent });
+            Check(check.Opacity > .1 && check.Opacity < .8 && task.Status == OrbitTaskStatus.Pending, "Hover previews a subdued check without completing the task");
+            CaptureGroup(app, Path.Combine(output, "02-task-completion-hover.png"));
+            button.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, Environment.TickCount) { RoutedEvent = UIElement.MouseLeaveEvent });
+            Check(check.Opacity < .01, "Leaving the completion circle removes its hover preview");
+            // Native keyboard ownership may be unavailable in an unattended
+            // screenshot run; hover coverage above is independent of mouse position.
+            if (button.Focus() && button.IsKeyboardFocusWithin)
+            {
+                Check(check.Opacity > .1 && check.Opacity < .8 && task.Status == OrbitTaskStatus.Pending, "Keyboard focus gives the same non-destructive completion preview");
+                Keyboard.ClearFocus();
+                Check(check.Opacity < .01, "Losing keyboard focus removes the completion preview");
+            }
+            else report.AppendLine("INFO Completion keyboard-focus preview skipped: the smoke window does not own keyboard focus.");
+            app.Panel.FocusName();
+        }
+
+        private static void CompleteTaskFromRow(AppController app, OrbitTask task, string output)
+        {
+            string id = "task-" + task.Id + "-complete";
+            Button original = ById<Button>(app.Panel, id);
+            var check = ById<System.Windows.Shapes.Path>(app.Panel, "task-" + task.Id + "-complete-check");
+            int cues = app.CompletionCueRequests, chimes = app.ChimeRequests;
+            Click(original);
+            Check(task.Status == OrbitTaskStatus.Completed && task.CompletedAtUtc.HasValue && task.DueAtUtc == null && task.RemainingSeconds == 0,
+                task.Name + ": a completion click changes the task immediately");
+            Check(Object.ReferenceEquals(original, ById<Button>(app.Panel, id)) && check != null && check.Opacity > .99,
+                task.Name + ": the original row briefly retains its fully visible checked circle");
+            var saved = new StateStore(Path.Combine(output, "state")).Load().Tasks.Single(item => item.Id == task.Id);
+            // DataContract JSON stores dates at millisecond precision, while the
+            // live completion time may still contain sub-millisecond UTC ticks.
+            Check(saved.Status == OrbitTaskStatus.Completed && saved.CompletedAtUtc.HasValue &&
+                Math.Abs((saved.CompletedAtUtc.Value - task.CompletedAtUtc.Value).TotalMilliseconds) < 1 && saved.DueAtUtc == null,
+                task.Name + ": completion is already saved before its visual acknowledgement ends");
+            Click(original);
+            Check(app.CompletionCueRequests == cues + 1 && app.ChimeRequests == chimes && app.Engine.AlertTask == null && !app.Alerting,
+                task.Name + ": repeated clicks during feedback request only one short cue and no recurring alarm");
+            WaitFor(delegate { return !Object.ReferenceEquals(original, ById<Button>(app.Panel, id)); },
+                task.Name + ": the brief completion acknowledgement settles into the rebuilt completed list");
+            app.Pulse(); Pump();
+            Check(app.CompletionCueRequests == cues + 1 && app.ChimeRequests == chimes && app.Engine.AlertTask == null && !app.Alerting,
+                task.Name + ": later refreshes do not replay its completion cue");
+        }
+
+        private static void CheckEditCancellation(AppController app, OrbitTask task)
+        {
+            string prefix = "task-" + task.Id;
+            string savedName = task.Name;
+            double duration = task.DurationSeconds;
+            DateTimeOffset? deadline = task.DueAtUtc;
+            Click(ById<Button>(app.Panel, prefix + "-edit"));
+            ById<TextBox>(app.Panel, prefix + "-edit-name").Text = "不保存的名字";
+            ById<TextBox>(app.Panel, prefix + "-edit-duration").Text = "2m";
+            Click(ById<Button>(app.Panel, prefix + "-cancel"));
+            Check(task.Name == savedName && task.DurationSeconds == duration && task.DueAtUtc == deadline &&
+                !ById<Button>(app.Panel, prefix + "-save").IsVisible && ById<Button>(app.Panel, prefix + "-play").IsVisible,
+                "Cancel discards name and duration edits, preserving the running deadline and restoring normal actions");
+            Click(ById<Button>(app.Panel, prefix + "-edit"));
+            var name = ById<TextBox>(app.Panel, prefix + "-edit-name");
+            name.Text = "Escape 不保存";
+            name.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(name), Environment.TickCount, Key.Escape) { RoutedEvent = Keyboard.PreviewKeyDownEvent });
+            Check(task.Name == savedName && task.DurationSeconds == duration && task.DueAtUtc == deadline && app.Panel.IsVisible &&
+                !ById<Button>(app.Panel, prefix + "-save").IsVisible && ById<Button>(app.Panel, prefix + "-play").IsVisible,
+                "Escape cancels row editing without closing the task panel or changing the countdown");
+        }
+
+        private static bool ButtonLabelFits(Button button)
+        {
+            button.UpdateLayout();
+            var text = FindFirst<TextBlock>(button);
+            return text != null && text.ActualWidth + .5 >= text.DesiredSize.Width && text.ActualHeight + .5 >= text.DesiredSize.Height;
+        }
+
+        private static void WaitFor(Func<bool> ready, string label)
+        {
+            if (!ready())
+            {
+                var frame = new DispatcherFrame();
+                var elapsed = System.Diagnostics.Stopwatch.StartNew();
+                var timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(15) };
+                timer.Tick += delegate
+                {
+                    if (ready() || elapsed.ElapsedMilliseconds >= 2000) { timer.Stop(); frame.Continue = false; }
+                };
+                timer.Start();
+                try { Dispatcher.PushFrame(frame); }
+                finally { timer.Stop(); }
+            }
+            Check(ready(), label);
         }
 
         private static void CheckClipboard(AppController app, DateTimeOffset now, string output)

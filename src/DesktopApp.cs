@@ -85,6 +85,7 @@ namespace Orbit
         internal Func<DependencyObject, IDataObject, DragDropEffects, DragDropEffects> ClipboardDragRunnerForTest;
         internal bool Alerting { get; private set; }
         internal int ChimeRequests { get; private set; }
+        internal int CompletionCueRequests { get; private set; }
         internal bool IsExiting { get; private set; }
         internal bool IsTest { get; private set; }
         private readonly StateStore store;
@@ -650,7 +651,16 @@ namespace Orbit
             return Act(delegate { Engine.EditTask(id, name, durationSeconds, Now()); });
         }
 
-        internal bool Act(Action action)
+        internal bool CompleteFromRow(string id)
+        {
+            if (!Engine.State.Tasks.Any(task => task.Id == id && task.Status != OrbitTaskStatus.Completed)) return false;
+            if (!Act(delegate { Engine.MarkCompleted(id, Now()); }, rebuildPanel: false)) return false;
+            CompletionCueRequests++;
+            if (!muted && !IsTest) sound.PlayCompletion();
+            return true;
+        }
+
+        internal bool Act(Action action, bool rebuildPanel = true)
         {
             string error = null;
             try { action(); }
@@ -659,7 +669,7 @@ namespace Orbit
             // An operation can observe an expired deadline before refusing a new task.
             // Persist and render that completion even when the requested operation fails.
             bool saved = Save();
-            Refresh(true);
+            Refresh(rebuildPanel);
             if (error != null) Panel.ShowError(error);
             return error == null && saved;
         }

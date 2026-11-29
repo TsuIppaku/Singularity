@@ -242,8 +242,11 @@ namespace Orbit
     /// <summary>A short generated chime. Repeat timing belongs to the application's UI timer.</summary>
     public sealed class AlertSound : IDisposable
     {
+        private static readonly byte[] CompletionChime = CreateCompletionChime();
         private MemoryStream wave;
         private SoundPlayer player;
+        private MemoryStream completionWave;
+        private SoundPlayer completionPlayer;
         private bool disposed;
 
         public AlertSound()
@@ -261,6 +264,20 @@ namespace Orbit
                 if (wave != null) wave.Dispose();
                 player = null;
                 wave = null;
+            }
+            try
+            {
+                completionWave = new MemoryStream(CompletionChime, false);
+                completionPlayer = new SoundPlayer(completionWave);
+                completionPlayer.Load();
+            }
+            catch (Exception error)
+            {
+                if (error is OutOfMemoryException) throw;
+                if (completionPlayer != null) completionPlayer.Dispose();
+                if (completionWave != null) completionWave.Dispose();
+                completionPlayer = null;
+                completionWave = null;
             }
         }
 
@@ -284,10 +301,30 @@ namespace Orbit
             catch (ExternalException) { }
         }
 
+        public void PlayCompletion()
+        {
+            if (disposed || completionPlayer == null) return;
+            try
+            {
+                // SoundPlayer shares the process's PlaySound channel. An explicit
+                // completion cue may replace one reminder segment, never its timer.
+                // Preloading keeps this one-shot call asynchronous and inexpensive.
+                completionPlayer.Play();
+            }
+            catch (Exception error)
+            {
+                if (error is OutOfMemoryException) throw;
+                // A completion cue is optional; do not substitute a loud system beep.
+            }
+        }
+
         public void Stop()
         {
-            if (disposed || player == null) return;
-            try { player.Stop(); }
+            if (disposed) return;
+            // Either player stops the shared channel, including the completion ding.
+            SoundPlayer available = player ?? completionPlayer;
+            if (available == null) return;
+            try { available.Stop(); }
             catch (InvalidOperationException) { }
             catch (ExternalException) { }
         }
@@ -299,12 +336,46 @@ namespace Orbit
             disposed = true;
             if (player != null) player.Dispose();
             if (wave != null) wave.Dispose();
+            if (completionPlayer != null) completionPlayer.Dispose();
+            if (completionWave != null) completionWave.Dispose();
         }
 
         private static byte[] CreateChime()
         {
+            return CreateWave(0.72, delegate(double time)
+            {
+                double value = Tone(time, 660.0, 0.36) + Tone(time - 0.25, 880.0, 0.43);
+                return value * 0.23;
+            });
+        }
+
+        private static double Tone(double time, double frequency, double duration)
+        {
+            if (time < 0 || time >= duration) return 0;
+            double attack = Math.Min(1, time / 0.012);
+            double release = Math.Min(1, (duration - time) / 0.035);
+            double envelope = attack * release * Math.Exp(-5.5 * time);
+            double phase = 2 * Math.PI * frequency * time;
+            return envelope * (Math.Sin(phase) + 0.12 * Math.Sin(phase * 2));
+        }
+
+        private static byte[] CreateCompletionChime()
+        {
+            const double duration = 0.36;
+            return CreateWave(duration, delegate(double time)
+            {
+                double attack = Math.Min(1, time / 0.006);
+                double release = Math.Min(1, (duration - time) / 0.040);
+                double phase = 2 * Math.PI * 1046.5 * time;
+                double bell = Math.Sin(phase) + 0.18 * Math.Sin(phase * 2.76) * Math.Exp(-12 * time);
+                return 0.12 * attack * release * Math.Exp(-11 * time) * bell;
+            });
+        }
+
+        private static byte[] CreateWave(double duration, Func<double, double> sampleValue)
+        {
             const int sampleRate = 44100;
-            int count = (int)(sampleRate * 0.72);
+            int count = (int)(sampleRate * duration);
             using (MemoryStream output = new MemoryStream(44 + count * 2))
             using (BinaryWriter writer = new BinaryWriter(output, Encoding.ASCII))
             {
@@ -323,22 +394,12 @@ namespace Orbit
                 for (int sample = 0; sample < count; sample++)
                 {
                     double time = (double)sample / sampleRate;
-                    double value = Tone(time, 660.0, 0.36) + Tone(time - 0.25, 880.0, 0.43);
-                    writer.Write((short)(Math.Max(-1, Math.Min(1, value * 0.23)) * Int16.MaxValue));
+                    double value = sampleValue(time);
+                    writer.Write((short)(Math.Max(-1, Math.Min(1, value)) * Int16.MaxValue));
                 }
                 writer.Flush();
                 return output.ToArray();
             }
-        }
-
-        private static double Tone(double time, double frequency, double duration)
-        {
-            if (time < 0 || time >= duration) return 0;
-            double attack = Math.Min(1, time / 0.012);
-            double release = Math.Min(1, (duration - time) / 0.035);
-            double envelope = attack * release * Math.Exp(-5.5 * time);
-            double phase = 2 * Math.PI * frequency * time;
-            return envelope * (Math.Sin(phase) + 0.12 * Math.Sin(phase * 2));
         }
     }
 

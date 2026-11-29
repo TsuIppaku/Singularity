@@ -8,6 +8,8 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Markup;
 using System.Windows.Media;
+using System.Windows.Shapes;
+using System.Windows.Threading;
 
 namespace Orbit
 {
@@ -15,6 +17,8 @@ namespace Orbit
     {
         internal const double PreferredHeight = 336;
         private const string DragFormat = "Singularity.Orbit.TaskId";
+        private static readonly Brush CompletionOutlineBrush = Display.Brush("#BCA7D5");
+        private static readonly Brush CompletionCheckBrush = Display.Brush("#E3D5F7");
         private readonly AppController app;
         private readonly FrameworkElement root;
         private readonly List<RowView> rows = new List<RowView>();
@@ -78,7 +82,12 @@ namespace Orbit
                     CloseClearCompletedPrompt();
                     Find<Button>("ClearCompleted").Focus();
                 }
-                else Hide();
+                else
+                {
+                    var editing = rows.FirstOrDefault(row => row.Editing);
+                    if (editing != null) EndEdit(editing);
+                    else Hide();
+                }
                 e.Handled = true;
             };
             Closing += delegate(object sender, System.ComponentModel.CancelEventArgs e)
@@ -87,6 +96,7 @@ namespace Orbit
             };
             SizeChanged += delegate { if (IsVisible) app.RepositionTools(); };
             IsVisibleChanged += delegate { if (!IsVisible) CloseClearCompletedPrompt(); };
+            Closed += delegate { StopCompletionTimers(); };
         }
 
         internal T Find<T>(string name) where T : class { return root.FindName(name) as T; }
@@ -204,6 +214,7 @@ namespace Orbit
                 foreach (var row in rows) UpdateRow(row);
                 return;
             }
+            StopCompletionTimers();
             rows.Clear();
             var list = Find<StackPanel>("PendingList");
             list.Children.Clear();
@@ -241,8 +252,8 @@ namespace Orbit
                 row.Editor.ColumnDefinitions.Add(new ColumnDefinition());
                 row.Editor.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(6) });
                 row.Editor.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(58) });
-                row.EditName = new TextBox { Height = 28, MaxLength = 100, VerticalContentAlignment = VerticalAlignment.Center };
-                row.EditDuration = new TextBox { Height = 28, MaxLength = 40, HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center };
+                row.EditName = new TextBox { Height = 28, MaxLength = 100, Padding = new Thickness(6, 3, 6, 3), VerticalContentAlignment = VerticalAlignment.Center };
+                row.EditDuration = new TextBox { Height = 28, MaxLength = 40, Padding = new Thickness(4, 3, 4, 3), HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center };
                 System.Windows.Automation.AutomationProperties.SetAutomationId(row.EditName, "task-" + task.Id + "-edit-name");
                 System.Windows.Automation.AutomationProperties.SetAutomationId(row.EditDuration, "task-" + task.Id + "-edit-duration");
                 row.EditName.KeyDown += delegate(object sender, KeyEventArgs e) { EditKey(row, e); };
@@ -255,15 +266,17 @@ namespace Orbit
             Grid.SetColumn(labelHost, 1);
             grid.Children.Add(labelHost);
 
-            var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
-            Grid.SetColumn(actions, 2);
-            grid.Children.Add(actions);
+            var actionHost = new Grid { VerticalAlignment = VerticalAlignment.Center };
+            var actions = row.NormalActions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
+            actionHost.Children.Add(actions);
+            Grid.SetColumn(actionHost, 2);
+            grid.Children.Add(actionHost);
             if (timedPending)
             {
                 row.Edit = RowAction("编辑任务", "task-" + task.Id + "-edit", new VectorIcon("edit", 14, "#AAA1B4"));
                 row.Edit.Click += delegate { ToggleEdit(row); };
                 row.Restart = RowAction("重新开始", "task-" + task.Id + "-restart", new VectorIcon("restart", 15, "#AAA1B4"));
-                row.Restart.Click += delegate { app.RestartTask(task.Id); };
+                row.Restart.Click += delegate { if (!row.Completing) app.RestartTask(task.Id); };
                 actions.Children.Add(row.Edit);
                 actions.Children.Add(row.Restart);
             }
@@ -278,15 +291,27 @@ namespace Orbit
             }
             else
             {
-                var complete = RowAction("标记完成", "task-" + task.Id + "-complete", new VectorIcon("check", 16, "#A7CDC0"));
-                complete.Click += delegate { app.Act(delegate { app.Engine.MarkCompleted(task.Id, app.Now()); }); };
-                actions.Children.Add(complete);
+                row.Complete = CompletionAction(row);
+                actions.Children.Add(row.Complete);
             }
             if (timedPending)
             {
                 row.Play = RowAction("开始或暂停 " + task.Name, "task-" + task.Id + "-play", null);
-                row.Play.Click += delegate { app.StartTask(task.Id); };
+                row.Play.Click += delegate { if (!row.Completing) app.StartTask(task.Id); };
                 actions.Children.Add(row.Play);
+                row.EditActions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
+                row.Save = RowAction("保存修改 · Enter", "task-" + task.Id + "-save", "保存");
+                row.Save.Width = 44;
+                row.Save.Margin = new Thickness(0, 0, 8, 0);
+                row.Save.Foreground = Display.Brush("#DCCDF1");
+                row.Save.Click += delegate { CommitEdit(row); };
+                row.Cancel = RowAction("取消修改 · Esc", "task-" + task.Id + "-cancel", "取消");
+                row.Cancel.Width = 44;
+                row.Cancel.Foreground = Display.Brush("#AAA1B4");
+                row.Cancel.Click += delegate { EndEdit(row); };
+                row.EditActions.Children.Add(row.Save);
+                row.EditActions.Children.Add(row.Cancel);
+                actionHost.Children.Add(row.EditActions);
             }
 
             row.Before = new Border { Height = 2, Background = Display.Brush("#B79ADB"), VerticalAlignment = VerticalAlignment.Top, CornerRadius = new CornerRadius(1), Visibility = Visibility.Collapsed, IsHitTestVisible = false };
@@ -295,6 +320,7 @@ namespace Orbit
             row.Outer.Children.Add(row.After);
             row.Outer.MouseEnter += delegate { row.Hovered = true; UpdateRow(row); };
             row.Outer.MouseLeave += delegate { row.Hovered = false; UpdateRow(row); };
+            row.Outer.IsKeyboardFocusWithinChanged += delegate { UpdateRow(row); };
             row.Outer.ContextMenu = RowMenu(task);
             if (draggable) WireDrag(row);
             rows.Add(row);
@@ -350,9 +376,87 @@ namespace Orbit
             return button;
         }
 
+        private Button CompletionAction(RowView row)
+        {
+            string prefix = "task-" + row.Task.Id;
+            var mark = new Grid { Width = 18, Height = 18, IsHitTestVisible = false };
+            row.CompletionOutline = new Ellipse { Stroke = CompletionOutlineBrush, StrokeThickness = 1.25, Fill = Brushes.Transparent };
+            row.CompletionCheck = new Path
+            {
+                Data = Geometry.Parse("M 4.8,9.2 L 7.5,12 L 13.4,6.1"),
+                Stroke = CompletionCheckBrush, StrokeThickness = 1.65,
+                StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round,
+                StrokeLineJoin = PenLineJoin.Round, Opacity = 0
+            };
+            System.Windows.Automation.AutomationProperties.SetAutomationId(row.CompletionOutline, prefix + "-complete-outline");
+            System.Windows.Automation.AutomationProperties.SetAutomationId(row.CompletionCheck, prefix + "-complete-check");
+            mark.Children.Add(row.CompletionOutline);
+            mark.Children.Add(row.CompletionCheck);
+            var button = RowAction("标记完成 · 移到已完成", prefix + "-complete", mark);
+            // The empty circle itself is the affordance; do not add the generic
+            // rectangular hover background or a second keyboard-focus border.
+            var surface = new FrameworkElementFactory(typeof(Border));
+            surface.SetValue(Border.BackgroundProperty, Brushes.Transparent);
+            var content = new FrameworkElementFactory(typeof(ContentPresenter));
+            content.SetValue(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Center);
+            content.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
+            surface.AppendChild(content);
+            button.Template = new ControlTemplate(typeof(Button)) { VisualTree = surface };
+            button.FocusVisualStyle = null;
+            button.MouseEnter += delegate { row.CompletionHovered = true; UpdateCompletion(row); };
+            button.MouseLeave += delegate { row.CompletionHovered = false; UpdateCompletion(row); };
+            button.IsKeyboardFocusWithinChanged += delegate { UpdateCompletion(row); };
+            button.Click += delegate { CompleteRow(row); };
+            return button;
+        }
+
+        private void UpdateCompletion(RowView row)
+        {
+            if (row.Complete == null) return;
+            row.CompletionCheck.Opacity = row.Completing ? 1 : row.CompletionHovered || row.Complete.IsKeyboardFocusWithin ? .36 : 0;
+            row.CompletionOutline.Stroke = row.Completing ? CompletionCheckBrush : CompletionOutlineBrush;
+        }
+
+        private void CompleteRow(RowView row)
+        {
+            if (row.Completing || row.Editing || row.Task.Status == OrbitTaskStatus.Completed || !rows.Contains(row)) return;
+            row.Completing = true;
+            UpdateCompletion(row);
+            Motion.Bounce(row.Complete);
+            if (!app.CompleteFromRow(row.Task.Id))
+            {
+                row.Completing = false;
+                UpdateCompletion(row);
+                Refresh(true);
+                return;
+            }
+            // Commit immediately, retaining only this short visual acknowledgement.
+            // A normal rebuild can finish it early without delaying saved state.
+            var timer = new DispatcherTimer(DispatcherPriority.Normal, Dispatcher) { Interval = TimeSpan.FromMilliseconds(140) };
+            row.CompletionTimer = timer;
+            timer.Tick += delegate
+            {
+                timer.Stop();
+                if (row.CompletionTimer != timer) return;
+                row.CompletionTimer = null;
+                if (!app.IsExiting) Refresh(true);
+            };
+            timer.Start();
+        }
+
+        private void StopCompletionTimers()
+        {
+            foreach (var row in rows)
+            {
+                if (row.CompletionTimer == null) continue;
+                row.CompletionTimer.Stop();
+                row.CompletionTimer = null;
+            }
+        }
+
         private void ToggleEdit(RowView row)
         {
-            if (row.Editing) { CommitEdit(row); return; }
+            if (row.Editing || row.Completing || row.Task.Status == OrbitTaskStatus.Completed) return;
             foreach (var other in rows.Where(item => item != row && item.Editing)) EndEdit(other);
             row.Editing = true;
             row.EditName.Text = row.Task.Name;
@@ -391,6 +495,12 @@ namespace Orbit
             row.Editing = false;
             row.Editor.Visibility = Visibility.Collapsed;
             row.Labels.Visibility = Visibility.Visible;
+            ClearError();
+            row.NormalActions.Visibility = Visibility.Visible;
+            row.EditActions.Visibility = Visibility.Collapsed;
+            row.Edit.Visibility = Visibility.Visible;
+            FocusManager.SetFocusedElement(this, row.Edit);
+            if (IsVisible) row.Edit.Focus();
             UpdateRow(row);
         }
 
@@ -399,6 +509,9 @@ namespace Orbit
             bool active = row.Task.Status == OrbitTaskStatus.Running;
             bool paused = row.Task.Status == OrbitTaskStatus.Paused;
             bool completed = row.Task.Status == OrbitTaskStatus.Completed;
+            bool rowHasFocus = row.Outer.IsKeyboardFocusWithin || (row.Edit != null && row.Edit.IsFocused);
+            row.Name.Text = row.Task.Name;
+            row.Name.ToolTip = row.Task.Name;
             row.Surface.Background = Display.Brush(active ? "#203239" : row.Hovered ? "#272630" : "#1C1D24");
             row.Name.Foreground = Display.Brush(completed ? "#A298AD" : "#E7E2ED");
             row.Name.TextDecorations = completed ? TextDecorations.Strikethrough : null;
@@ -423,17 +536,14 @@ namespace Orbit
                 }
                 if (row.Edit != null)
                 {
-                    row.Edit.Visibility = row.Hovered || row.Editing ? Visibility.Visible : Visibility.Hidden;
-                    string kind = row.Editing ? "check" : "edit";
-                    if (row.EditIconKind != kind)
-                    {
-                        row.EditIconKind = kind;
-                        row.Edit.Content = new VectorIcon(kind, 14, row.Editing ? "#BFE2D5" : "#AAA1B4");
-                    }
-                    row.Edit.ToolTip = row.Editing ? "保存修改 · Enter" : "编辑名称和时长";
+                    row.Edit.Visibility = row.Hovered || rowHasFocus ? Visibility.Visible : Visibility.Hidden;
+                    row.Edit.ToolTip = "编辑名称和时长";
                 }
-                if (row.Restart != null) row.Restart.Visibility = row.Hovered || row.Editing ? Visibility.Visible : Visibility.Hidden;
+                if (row.Restart != null) row.Restart.Visibility = row.Hovered || rowHasFocus ? Visibility.Visible : Visibility.Hidden;
             }
+            row.NormalActions.Visibility = row.Editing ? Visibility.Collapsed : Visibility.Visible;
+            if (row.EditActions != null) row.EditActions.Visibility = row.Editing ? Visibility.Visible : Visibility.Collapsed;
+            UpdateCompletion(row);
             if (row.Delete != null) row.Delete.Opacity = row.Hovered || row.Editing ? 1 : 0.86;
         }
 
@@ -442,6 +552,7 @@ namespace Orbit
             row.Outer.PreviewMouseLeftButtonDown += delegate(object sender, MouseButtonEventArgs e)
             {
                 pressedTask = null;
+                if (row.Editing || row.Completing || row.Task.Status == OrbitTaskStatus.Completed) return;
                 if (IsInteractive(e.OriginalSource as DependencyObject, row.Outer)) return;
                 pressedTask = row.Task.Id;
                 dragStart = e.GetPosition(this);
@@ -515,13 +626,16 @@ namespace Orbit
             internal OrbitTask Task;
             internal Grid Outer, Editor;
             internal Border Surface, Before, After;
-            internal StackPanel Labels;
+            internal StackPanel Labels, NormalActions, EditActions;
             internal TextBlock Name, Time;
             internal TextBox EditName, EditDuration;
-            internal Button Play, Edit, Restart, Delete;
+            internal Button Play, Edit, Restart, Delete, Complete, Save, Cancel;
+            internal Ellipse CompletionOutline;
+            internal Path CompletionCheck;
+            internal DispatcherTimer CompletionTimer;
             internal VectorIcon PlayIcon;
-            internal string PlayIconKind, EditIconKind;
-            internal bool Hovered, CompletedGroup, Editing;
+            internal string PlayIconKind;
+            internal bool Hovered, CompletedGroup, Editing, Completing, CompletionHovered;
         }
     }
 }
