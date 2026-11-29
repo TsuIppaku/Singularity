@@ -84,6 +84,12 @@ namespace Orbit
                 Check(checklist.IsChecklist && checklist.Name.StartsWith(now.ToLocalTime().ToString("yyyy-MM-dd")) && checklist.Name.EndsWith("任务 1"), "Blank fields create a dated, numbered check-only task");
                 var completeControl = ById<Button>(app.Panel, "task-" + checklist.Id + "-complete");
                 Check(completeControl != null && ById<Button>(app.Panel, "task-" + checklist.Id + "-play") == null && ById<Button>(app.Panel, "task-" + checklist.Id + "-delete") == null, "Untimed pending task exposes completion without play or permanent-delete buttons");
+                var timedFinish = ById<Button>(app.Panel, "task-" + timed.Id + "-complete");
+                var timedPlay = ById<Button>(app.Panel, "task-" + timed.Id + "-play");
+                Check(timedFinish != null && timedPlay != null &&
+                    Math.Abs(timedFinish.TranslatePoint(new Point(timedFinish.ActualWidth / 2, 0), app.Panel).X - completeControl.TranslatePoint(new Point(completeControl.ActualWidth / 2, 0), app.Panel).X) <= 1 &&
+                    timedPlay.TranslatePoint(new Point(timedPlay.ActualWidth / 2, 0), app.Panel).X < timedFinish.TranslatePoint(new Point(timedFinish.ActualWidth / 2, 0), app.Panel).X,
+                    "Timed and untimed completion actions align in the rightmost slot, with play to the left of completion");
                 CheckCompletionAffordance(app, checklist, output);
                 CompleteTaskFromRow(app, checklist, output);
                 Check(checklist.Status == OrbitTaskStatus.Completed && app.Engine.AlertTask == null && app.ChimeRequests == 0 && app.CompletionCueRequests == 1, "Completing an untimed task requests one short cue without a recurring deadline alarm");
@@ -302,7 +308,7 @@ namespace Orbit
             button.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, Environment.TickCount) { RoutedEvent = UIElement.MouseLeaveEvent });
             var stroke = outline.Stroke as SolidColorBrush;
             var fill = outline.Fill as SolidColorBrush;
-            Check(stroke != null && stroke.Color == Color.FromRgb(188, 167, 213) && (outline.Fill == null || (fill != null && fill.Color.A == 0)) && check.Opacity < .01,
+            Check(stroke != null && stroke.Color == Color.FromRgb(166, 155, 180) && (outline.Fill == null || (fill != null && fill.Color.A == 0)) && check.Opacity < .01,
                 "The idle completion action is an empty pale-lavender circle rather than a permanently checked icon");
             button.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, Environment.TickCount) { RoutedEvent = UIElement.MouseEnterEvent });
             Check(check.Opacity > .1 && check.Opacity < .8 && task.Status == OrbitTaskStatus.Pending, "Hover previews a subdued check without completing the task");

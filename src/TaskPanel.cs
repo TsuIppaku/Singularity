@@ -17,7 +17,7 @@ namespace Orbit
     {
         internal const double PreferredHeight = 336;
         private const string DragFormat = "Singularity.Orbit.TaskId";
-        private static readonly Brush CompletionOutlineBrush = Display.Brush("#BCA7D5");
+        private static readonly Brush CompletionOutlineBrush = Display.Brush("#A69BB4");
         private static readonly Brush CompletionCheckBrush = Display.Brush("#E3D5F7");
         private readonly AppController app;
         private readonly FrameworkElement root;
@@ -280,20 +280,6 @@ namespace Orbit
                 actions.Children.Add(row.Edit);
                 actions.Children.Add(row.Restart);
             }
-            if (row.CompletedGroup)
-            {
-                var restore = RowAction("移回待办末尾", "task-" + task.Id + "-restore", new VectorIcon("redo", 16, "#C1B2D0"));
-                restore.Click += delegate { app.Act(delegate { app.Engine.RestoreCompleted(task.Id); }); };
-                row.Delete = RowAction("删除任务", "task-" + task.Id + "-delete", new VectorIcon("trash", 17, "#E47B7E"));
-                row.Delete.Click += delegate { app.Act(delegate { app.Engine.Delete(task.Id); }); };
-                actions.Children.Add(restore);
-                actions.Children.Add(row.Delete);
-            }
-            else
-            {
-                row.Complete = CompletionAction(row);
-                actions.Children.Add(row.Complete);
-            }
             if (timedPending)
             {
                 row.Play = RowAction("开始或暂停 " + task.Name, "task-" + task.Id + "-play", null);
@@ -312,6 +298,20 @@ namespace Orbit
                 row.EditActions.Children.Add(row.Save);
                 row.EditActions.Children.Add(row.Cancel);
                 actionHost.Children.Add(row.EditActions);
+            }
+            if (row.CompletedGroup)
+            {
+                var restore = RowAction("移回待办末尾", "task-" + task.Id + "-restore", new VectorIcon("redo", 16, "#C1B2D0"));
+                restore.Click += delegate { app.Act(delegate { app.Engine.RestoreCompleted(task.Id); }); };
+                row.Delete = RowAction("删除任务", "task-" + task.Id + "-delete", new VectorIcon("trash", 17, "#E47B7E"));
+                row.Delete.Click += delegate { app.Act(delegate { app.Engine.Delete(task.Id); }); };
+                actions.Children.Add(restore);
+                actions.Children.Add(row.Delete);
+            }
+            else
+            {
+                row.Complete = CompletionAction(row);
+                actions.Children.Add(row.Complete);
             }
 
             row.Before = new Border { Height = 2, Background = Display.Brush("#B79ADB"), VerticalAlignment = VerticalAlignment.Top, CornerRadius = new CornerRadius(1), Visibility = Visibility.Collapsed, IsHitTestVisible = false };
@@ -379,12 +379,12 @@ namespace Orbit
         private Button CompletionAction(RowView row)
         {
             string prefix = "task-" + row.Task.Id;
-            var mark = new Grid { Width = 18, Height = 18, IsHitTestVisible = false };
-            row.CompletionOutline = new Ellipse { Stroke = CompletionOutlineBrush, StrokeThickness = 1.25, Fill = Brushes.Transparent };
+            var mark = new Grid { Width = 14, Height = 14, IsHitTestVisible = false };
+            row.CompletionOutline = new Ellipse { Stroke = CompletionOutlineBrush, StrokeThickness = 1.15, Fill = Brushes.Transparent };
             row.CompletionCheck = new Path
             {
-                Data = Geometry.Parse("M 4.8,9.2 L 7.5,12 L 13.4,6.1"),
-                Stroke = CompletionCheckBrush, StrokeThickness = 1.65,
+                Data = Geometry.Parse("M 3.7,7.2 L 5.8,9.3 L 10.3,4.8"),
+                Stroke = CompletionCheckBrush, StrokeThickness = 1.35,
                 StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round,
                 StrokeLineJoin = PenLineJoin.Round, Opacity = 0
             };
@@ -413,7 +413,7 @@ namespace Orbit
         private void UpdateCompletion(RowView row)
         {
             if (row.Complete == null) return;
-            row.CompletionCheck.Opacity = row.Completing ? 1 : row.CompletionHovered || row.Complete.IsKeyboardFocusWithin ? .36 : 0;
+            row.CompletionCheck.Opacity = row.Completing ? 1 : row.CompletionHovered || row.Complete.IsKeyboardFocusWithin ? .42 : 0;
             row.CompletionOutline.Stroke = row.Completing ? CompletionCheckBrush : CompletionOutlineBrush;
         }
 
