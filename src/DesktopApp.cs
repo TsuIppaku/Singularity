@@ -88,6 +88,14 @@ namespace Orbit
         internal int CompletionCueRequests { get; private set; }
         internal bool IsExiting { get; private set; }
         internal bool IsTest { get; private set; }
+        internal OrbitTask RunningTask
+        {
+            get
+            {
+                var task = Engine.ActiveTask;
+                return task != null && task.Status == OrbitTaskStatus.Running ? task : null;
+            }
+        }
         private readonly StateStore store;
         private readonly AlertSound sound;
         private readonly StartupRegistration startup;
@@ -277,7 +285,7 @@ namespace Orbit
             SyncReminder();
             if (tray != null)
             {
-                var task = Engine.ActiveTask;
+                var task = RunningTask;
                 string caption = alert != null ? "Orbit · 时间到了" : task == null ? "Orbit · 点击开始一件小事" : "Orbit · " + task.Name + " · " + Display.Time(task.RemainingSeconds);
                 tray.Text = caption.Length > 63 ? caption.Substring(0, 63) : caption;
             }
@@ -1000,9 +1008,9 @@ namespace Orbit
         internal void Refresh()
         {
             visual.Refresh();
-            var task = app.Engine.ActiveTask;
+            var task = app.RunningTask;
             var alert = app.Engine.AlertTask;
-            tip.Content = alert != null ? "时间到了 · " + alert.Name + "\n点击小点停止提醒" : task != null ? task.Name + "\n" + (task.Status == OrbitTaskStatus.Paused ? "已暂停 · " : "剩余 ") + Display.Time(task.RemainingSeconds) : "Orbit · 悬停显示工具条\n单击打开上次工具 · 再点收起";
+            tip.Content = alert != null ? "时间到了 · " + alert.Name + "\n点击小点停止提醒" : task != null ? task.Name + "\n剩余 " + Display.Time(task.RemainingSeconds) : "Orbit · 悬停显示工具条\n单击打开上次工具 · 再点收起";
         }
     }
 
@@ -1119,7 +1127,7 @@ namespace Orbit
 
         internal void Refresh()
         {
-            bool next = app.Engine.ActiveTask != null || app.Engine.AlertTask != null;
+            bool next = app.RunningTask != null || app.Engine.AlertTask != null;
             if (next != wantsTimer)
             {
                 morphFrom = timerMix;
@@ -1274,13 +1282,12 @@ namespace Orbit
             dc.DrawRectangle(Display.Brush("#02000000"), null, new Rect(0, 0, ActualWidth, ActualHeight));
             if (morph < 1)
             {
-                var task = app.Engine.ActiveTask;
+                var task = app.RunningTask;
                 var alert = app.Engine.AlertTask;
                 double progress = task == null ? 1 : Math.Max(0, Math.Min(1, task.RemainingSeconds / task.DurationSeconds));
                 if (morph > 0) dc.PushOpacity(1 - morph);
                 face.Draw(dc, new Point(gaze.X, gaze.Y), openness, orbitAngle, timerMix, progress,
-                    task == null ? String.Empty : Display.Time(task.RemainingSeconds),
-                    task != null && task.Status == OrbitTaskStatus.Paused, alert != null);
+                    task == null ? String.Empty : Display.Time(task.RemainingSeconds), alert != null);
                 if (morph > 0) dc.Pop();
             }
             if (morph == 0) return;

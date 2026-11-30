@@ -35,7 +35,7 @@ namespace Orbit
         private Geometry cachedTimeGeometry;
 
         internal void Draw(DrawingContext dc, Point gazeOffset, double openness, double orbitAngle,
-            double timerMix, double remainingRatio, string timeText, bool paused, bool completed)
+            double timerMix, double remainingRatio, string timeText, bool completed)
         {
             if (dc == null) throw new ArgumentNullException("dc");
             double mix = Unit(timerMix), ratio = Unit(remainingRatio), open = Unit(openness);
@@ -68,9 +68,7 @@ namespace Orbit
                     eyeCenter.Y + (Center.Y - eyeCenter.Y) * mix);
                 double radius = EyeRingRadius + (TimerRadius - EyeRingRadius) * mix;
                 Color ringColor = Blend(Lilac, Teal, mix);
-                double brightness = paused ? 0.65 : 1;
                 Brush ringLight = Solid(ringColor);
-                dc.PushOpacity(brightness);
                 if (mix > 0)
                 {
                     dc.PushOpacity(0.15 * mix);
@@ -101,7 +99,6 @@ namespace Orbit
                     dc.DrawGeometry(TimerTextLight, null, cachedTimeGeometry);
                     dc.Pop();
                 }
-                dc.Pop();
             }
             dc.Pop();
             // The glass remains above the emitted light, including during blinks.

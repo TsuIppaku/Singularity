@@ -139,10 +139,26 @@ namespace Orbit
                 CaptureGroup(app, Path.Combine(output, "03-running.png")); CaptureGroup(app, Path.Combine(output, "03-running-2x.png"), 2); Capture(app.Dot, Path.Combine(output, "03-countdown-dot.png"));
                 Click(ById<Button>(app.Panel, "task-" + timed.Id + "-play"));
                 double remaining = timed.RemainingSeconds; now = now.AddMinutes(2); app.Pulse();
-                Check(timed.Status == OrbitTaskStatus.Paused && timed.RemainingSeconds == remaining, "Row pause control preserves the remaining duration");
-                CheckLedOrb(app, output, "03-led-paused.png", false);
+                Check(app.Engine.ActiveTask == timed && timed.Status == OrbitTaskStatus.Paused && timed.RemainingSeconds == remaining && timed.DueAtUtc == null,
+                    "Row pause retains the active task and its remaining duration without a running deadline");
+                var savedPaused = new StateStore(Path.Combine(output, "state")).Load().Tasks.Single(task => task.Id == timed.Id);
+                Check(savedPaused.Status == OrbitTaskStatus.Paused && Math.Abs(savedPaused.RemainingSeconds - remaining) < .01 && savedPaused.DueAtUtc == null,
+                    "Pausing preserves the remaining duration in local task state");
+                var pausedTip = app.Dot.ToolTip as ToolTip;
+                Check(pausedTip != null && !Convert.ToString(pausedTip.Content).Contains(Display.Time(remaining)),
+                    "The paused orb tooltip no longer presents a countdown");
+                app.Dot.SetPointerOffsetForTest(new Point(-monitorWidthDip * .25, 0));
+                CheckLedOrb(app, output, "03-led-paused.png", true, 28);
+                Check(timed.Status == OrbitTaskStatus.Paused && timed.RemainingSeconds == remaining && timed.DueAtUtc == null,
+                    "The paused red eye follows gaze while leaving the saved timer untouched");
+                app.Dot.SetGazeForTest(new Point(10, -8));
                 Click(ById<Button>(app.Panel, "task-" + timed.Id + "-play"));
-                Check(timed.Status == OrbitTaskStatus.Running, "The same row button resumes the timer");
+                Check(app.Engine.ActiveTask == timed && timed.Status == OrbitTaskStatus.Running && timed.RemainingSeconds == remaining && timed.DueAtUtc == now.ToUniversalTime().AddSeconds(remaining),
+                    "The same row button resumes the saved remaining time with a fresh deadline, without restarting the full duration");
+                now = now.AddSeconds(7); app.Pulse();
+                Check(Math.Abs(timed.RemainingSeconds - (remaining - 7)) < .01,
+                    "The resumed timer subtracts only elapsed time after resume");
+                CheckLedOrb(app, output, "03-led-resumed.png", false);
                 DateTimeOffset? resumedDeadline = timed.DueAtUtc;
                 double resumedRemaining = timed.RemainingSeconds;
                 app.ClickDot();
@@ -1034,7 +1050,7 @@ namespace Orbit
             // avoiding a clipped sample that would bias its centroid inward.
             double sampleMin = maxRedCentroidX.HasValue ? 8 : 18;
             double sampleMax = maxRedCentroidX.HasValue ? 80 : 70;
-            // Channel differences tolerate antialiasing, DPI and paused dimming.
+            // Channel differences tolerate antialiasing and DPI variation.
             for (int y = (int)Math.Ceiling(sampleMin * dpi.DpiScaleY); y < Math.Min(bitmap.PixelHeight, (int)Math.Floor(sampleMax * dpi.DpiScaleY)); y++)
                 for (int x = (int)Math.Ceiling(sampleMin * dpi.DpiScaleX); x < Math.Min(bitmap.PixelWidth, (int)Math.Floor(sampleMax * dpi.DpiScaleX)); x++)
                 {
@@ -1059,7 +1075,7 @@ namespace Orbit
                 // Probe the shell without the transient hover scale on the live visual.
                 var shell = new DrawingVisual();
                 using (var context = shell.RenderOpen())
-                    new LedFaceRenderer().Draw(context, new Point(), 1, 0, 0, 1, String.Empty, false, false);
+                    new LedFaceRenderer().Draw(context, new Point(), 1, 0, 0, 1, String.Empty, false);
                 foreach (double targetDpi in new[] { dpi.PixelsPerInchX, 96.0, 144.0 }.Distinct())
                 {
                     double scale = targetDpi / 96;
